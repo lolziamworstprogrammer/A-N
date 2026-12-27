@@ -139,7 +139,7 @@ void init_lmr() {
     }
 }
 std::string ExeDir;
-std::string OptSyzPath = "<empty>", OptEvalFile = "nn-baff1ede1f90.nnue";   // back to the fast (SIMD, incremental) net by default; set EvalFile yourself to use the SF16.1 or v16 nets, with the speed trade-off noted in the README
+std::string OptSyzPath = "<empty>", OptEvalFile = "nn-b1a57edbea57.nnue";   // SF16.1 big net is Stock's default evaluation network
 std::atomic<U64> TBHits{ 0 };
 int TBLargestPieces = 0;
 
