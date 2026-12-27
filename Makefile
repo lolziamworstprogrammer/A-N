@@ -16,7 +16,7 @@ ifeq ($(OS),Windows_NT)
 EXE := .exe
 endif
 
-NET ?= nn-baff1ede1f90.nnue
+NET ?= nn-b1a57edbea57.nnue
 ifdef EMBED
 CXXFLAGS += -DEMBED_NNUE
 OBJ += nnue_blob.o
