@@ -263,7 +263,7 @@ void uci_loop() {
         std::istringstream is(line);
         is >> tok;
         if (tok == "uci") {
-            puts("id name Stock\nid author StockZero project");
+            puts("id name Axiom\nid author Axiom-Nexus");
             printf("option name Hash type spin default 64 min 1 max 65536\noption name Threads type spin default 1 min 1 max 512\n"
                 "option name MultiPV type spin default 1 min 1 max 256\noption name Ponder type check default true\noption name AdaptiveTime type check default true\noption name Debug type check default false\n"
                 "option name Move Overhead type spin default 30 min 0 max 5000\noption name EvalFile type string default %s\n"
