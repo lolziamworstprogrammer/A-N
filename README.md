@@ -1,3 +1,5 @@
 REALLY bad chess bot
 
-ALpha-Beta and MCTS hybrid
+Alpha-Beta and MCTS ~~hybrid~~
+
+fuck you no hybrid haha
