@@ -103,7 +103,7 @@ aapt2 = sys.argv[2]
 
 (root / "build.gradle").write_text("""buildscript {
     repositories { google(); mavenCentral(); gradlePluginPortal() }
-    dependencies { classpath 'com.android.tools.build:gradle:8.5.2' }
+    dependencies { classpath 'com.android.tools.build:gradle:8.6.1' }
 }
 allprojects { repositories { google(); mavenCentral() } }
 """, encoding="utf-8")
