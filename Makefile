@@ -1,7 +1,8 @@
 # make                         -> native build, loads EvalFile from the working directory
 # make EMBED=1                  -> embed the StockZero NNUE
 # make FATHOM=1                 -> Syzygy support
-# make pgo                      -> full Profile-Guided Optimization build
+# make pgo                      -> native GCC Profile-Guided Optimization build
+# make android-pgo               -> ARM64 Android/Termux Clang PGO build
 
 CXX      ?= g++
 CC       ?= gcc
@@ -35,7 +36,7 @@ endif
 
 all: stock
 
-.PHONY: FORCE
+.PHONY: FORCE android-pgo
 FORCE:
 
 engine.cpp: FORCE
@@ -47,6 +48,22 @@ fathom_tbprobe.o: fathom/tbprobe.c
 stock: $(SRC) $(OBJ)
 	$(CXX) $(CXXFLAGS) $(SRC) $(OBJ) -o $@$(EXE) $(LDFLAGS)
 
+# Android ARM64 PGO. Run on-device in Termux, or in an ARM64 Android
+# environment with Clang and llvm-profdata available. Produces a native
+# Android executable, not an APK or JNI shared library.
+ANDROID_PGO_FLAGS = -O3 -std=c++17 -pthread -DNDEBUG -fno-exceptions -fno-rtti -flto -march=armv8-a
+
+android-pgo:
+	@command -v clang++ >/dev/null 2>&1 || { echo "clang++ not found; install the Android Clang toolchain."; exit 1; }
+	@command -v llvm-profdata >/dev/null 2>&1 || { echo "llvm-profdata not found; install the LLVM tools."; exit 1; }
+	$(MAKE) clean
+	rm -f axiom-*.profraw axiom.profdata
+	$(MAKE) stock CXX=clang++ CC=clang ARCH=-march=armv8-a CXXFLAGS="$(ANDROID_PGO_FLAGS) -fprofile-instr-generate" LDFLAGS="-flto -fprofile-instr-generate"
+	LLVM_PROFILE_FILE="axiom-%p.profraw" ./stock bench 13
+	@shopt -s nullglob; profiles=(axiom-*.profraw); if [ ${#profiles[@]} -eq 0 ]; then echo "PGO generated no profile data."; exit 1; fi; llvm-profdata merge -output=axiom.profdata "${profiles[@]}"
+	rm -f stock
+	$(MAKE) stock CXX=clang++ CC=clang ARCH=-march=armv8-a CXXFLAGS="$(ANDROID_PGO_FLAGS) -fprofile-instr-use=axiom.profdata" LDFLAGS="-flto"
+
 pgo:
 	$(MAKE) clean
 	$(MAKE) stock CXXFLAGS="$(CXXFLAGS) -fprofile-generate" LDFLAGS="$(LDFLAGS) -fprofile-generate"
@@ -56,7 +73,7 @@ pgo:
 	rm -f *.gcda
 
 clean:
-	rm -f stock stock.exe engine engine.exe *.o *.gcda nnue_blob.cpp embed_nnue embed_nnue.exe
+	rm -f stock stock.exe engine engine.exe *.o *.gcda nnue_blob.cpp embed_nnue embed_nnue.exe axiom-*.profraw axiom.profdata
 
 .PHONY: android_full_oex
 android_full_oex:
