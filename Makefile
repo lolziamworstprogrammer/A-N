@@ -57,10 +57,12 @@ android-pgo:
 	@command -v clang++ >/dev/null 2>&1 || { echo "clang++ not found; install the Android Clang toolchain."; exit 1; }
 	@command -v llvm-profdata >/dev/null 2>&1 || { echo "llvm-profdata not found; install the LLVM tools."; exit 1; }
 	$(MAKE) clean
-	rm -f axiom-*.profraw axiom.profdata
+	rm -f axiom.profraw axiom.profdata
 	$(MAKE) stock CXX=clang++ CC=clang ARCH=-march=armv8-a CXXFLAGS="$(ANDROID_PGO_FLAGS) -fprofile-instr-generate" LDFLAGS="-flto -fprofile-instr-generate"
-	LLVM_PROFILE_FILE="axiom-%p.profraw" ./stock bench 13
-	@set -- axiom-*.profraw; if [ ! -f "$1" ]; then echo "PGO generated no profile data."; exit 1; fi; llvm-profdata merge -output=axiom.profdata "$@"
+	LLVM_PROFILE_FILE="$(CURDIR)/axiom.profraw" ./stock bench 13
+	@test -s axiom.profraw || { echo "PGO profile missing or empty: axiom.profraw"; exit 1; }
+	llvm-profdata merge -o axiom.profdata axiom.profraw
+	@test -s axiom.profdata || { echo "PGO profile merge failed: axiom.profdata"; exit 1; }
 	rm -f stock
 	$(MAKE) stock CXX=clang++ CC=clang ARCH=-march=armv8-a CXXFLAGS="$(ANDROID_PGO_FLAGS) -fprofile-instr-use=axiom.profdata" LDFLAGS="-flto"
 
@@ -73,7 +75,7 @@ pgo:
 	rm -f *.gcda
 
 clean:
-	rm -f stock stock.exe engine engine.exe *.o *.gcda nnue_blob.cpp embed_nnue embed_nnue.exe axiom-*.profraw axiom.profdata
+	rm -f stock stock.exe engine engine.exe *.o *.gcda nnue_blob.cpp embed_nnue embed_nnue.exe axiom.profraw axiom.profdata
 
 .PHONY: android_full_oex
 android_full_oex:
