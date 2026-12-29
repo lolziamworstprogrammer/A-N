@@ -57,3 +57,7 @@ pgo:
 
 clean:
 	rm -f stock stock.exe engine engine.exe *.o *.gcda nnue_blob.cpp embed_nnue embed_nnue.exe
+
+.PHONY: android_full_oex
+android_full_oex:
+	bash scripts/android_full_oex.sh
