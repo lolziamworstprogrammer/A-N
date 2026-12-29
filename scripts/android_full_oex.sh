@@ -23,8 +23,8 @@ need "$CXX"
 need "$CC"
 need "$PYTHON"
 need llvm-profdata
-need readelf
-need gradle
+READELF="$(command -v llvm-readelf || command -v readelf || true)"
+[[ -n "$READELF" ]] || die "Install llvm or binutils to provide readelf."
 [[ -f "$NET" ]] || die "NNUE not found: $NET"
 [[ -d "$OEX_TEMPLATE_DIR" ]] || die "OEX template not found: $OEX_TEMPLATE_DIR"
 [[ -n "$ANDROID_HOME" ]] || die "Set ANDROID_HOME to your Android SDK directory."
@@ -33,10 +33,8 @@ need gradle
 
 AAPT2="$(command -v aapt2 || true)"
 ZIPALIGN="$(command -v zipalign || true)"
-APKSIGNER="$(command -v apksigner || true)"
 [[ -n "$AAPT2" ]] || die "Termux ARM64 aapt2 is required."
 [[ -n "$ZIPALIGN" ]] || die "Termux ARM64 zipalign is required."
-[[ -n "$APKSIGNER" ]] || die "Termux apksigner is required."
 
 mkdir -p "$BUILD_DIR" "$PROFILE_DIR"
 rm -f "$PROFILE_DIR"/*.profraw "$PROFILE_DIR/axiom.profdata"
@@ -67,8 +65,8 @@ llvm-profdata merge -o "$PROFILE_DIR/axiom.profdata" "${PROFILES[@]}"
 
 printf '\n==> Final PGO-optimized ARM64 PIE build\n'
 "$CXX" "${COMMON_FLAGS[@]}" -fprofile-instr-use="$PROFILE_DIR/axiom.profdata" engine.cpp "$BUILD_DIR/nnue_blob.o" "$BUILD_DIR/fathom_tbprobe.o" "${LINK_FLAGS[@]}" -o "$BUILD_DIR/libaxiom.so"
-readelf -h "$BUILD_DIR/libaxiom.so" | grep -E 'Class:|Machine:|Type:'
-readelf -l "$BUILD_DIR/libaxiom.so" | grep -q 'Requesting program interpreter' || die "Missing Android ELF interpreter."
+"$READELF" -h "$BUILD_DIR/libaxiom.so" | grep -E 'Class:|Machine:|Type:'
+"$READELF" -l "$BUILD_DIR/libaxiom.so" | grep -q 'Requesting program interpreter' || die "Missing Android ELF interpreter."
 
 printf '\n==> Stage OEX project\n'
 rm -rf "$STAGE_DIR"
@@ -81,7 +79,8 @@ ENGINE_LIST="$APP_DIR/src/main/res/xml/enginelist.xml"
 [[ -f "$ENGINE_LIST" ]] || die "OEX template is missing enginelist.xml."
 mkdir -p "$ENGINE_DIR"
 install -m 755 "$BUILD_DIR/libaxiom.so" "$ENGINE_DIR/libaxiom.so"
-if [[ -f "$PREFIX/lib/libc++_shared.so" ]]; then
+if "$READELF" -d "$BUILD_DIR/libaxiom.so" | grep -q 'libc++_shared.so'; then
+  [[ -f "$PREFIX/lib/libc++_shared.so" ]] || die "Axiom needs libc++_shared.so, but it was not found in $PREFIX/lib."
   install -m 755 "$PREFIX/lib/libc++_shared.so" "$ENGINE_DIR/libc++_shared.so"
 fi
 
@@ -142,6 +141,18 @@ if lib:
     lp.write_text(ls, encoding="utf-8")
 
 app.write_text(s, encoding="utf-8")
+manifest = root / "app" / "src" / "main" / "AndroidManifest.xml"
+ms = manifest.read_text(encoding="utf-8")
+ms = ms.replace(' package="ccc.chess.engines"', '')
+if "android:extractNativeLibs" not in ms:
+    ms = ms.replace("<application", '<application android:extractNativeLibs="true"', 1)
+manifest.write_text(ms, encoding="utf-8")
+if lib:
+    lm = lib / "src" / "main" / "AndroidManifest.xml"
+    if lm.exists():
+        ls = lm.read_text(encoding="utf-8")
+        ls = ls.replace(' package="com.kalab.chess.enginesupport"', '')
+        lm.write_text(ls, encoding="utf-8")
 (root / "settings.gradle").write_text("\n".join(settings) + "\n", encoding="utf-8")
 (root / "gradle" / "wrapper" / "gradle-wrapper.properties").write_text(
     "distributionBase=GRADLE_USER_HOME\ndistributionPath=wrapper/dists\n"
