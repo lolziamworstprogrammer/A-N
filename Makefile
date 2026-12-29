@@ -60,7 +60,7 @@ android-pgo:
 	rm -f axiom-*.profraw axiom.profdata
 	$(MAKE) stock CXX=clang++ CC=clang ARCH=-march=armv8-a CXXFLAGS="$(ANDROID_PGO_FLAGS) -fprofile-instr-generate" LDFLAGS="-flto -fprofile-instr-generate"
 	LLVM_PROFILE_FILE="axiom-%p.profraw" ./stock bench 13
-	@shopt -s nullglob; profiles=(axiom-*.profraw); if [ ${#profiles[@]} -eq 0 ]; then echo "PGO generated no profile data."; exit 1; fi; llvm-profdata merge -output=axiom.profdata "${profiles[@]}"
+	@set -- axiom-*.profraw; if [ ! -f "$1" ]; then echo "PGO generated no profile data."; exit 1; fi; llvm-profdata merge -output=axiom.profdata "$@"
 	rm -f stock
 	$(MAKE) stock CXX=clang++ CC=clang ARCH=-march=armv8-a CXXFLAGS="$(ANDROID_PGO_FLAGS) -fprofile-instr-use=axiom.profdata" LDFLAGS="-flto"
 
