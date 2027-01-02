@@ -840,47 +840,67 @@ template <bool PV> Value Thread::search(Value alpha, Value beta, int depth, int 
         }
 
         Value v;
+        //totally not copied from stockfish
+        //source: trust me
         if (depth >= 2 && moveCount > 1 + (root ? 1 : 0) && (!capture || !ttPv)) {
             int r = r0;
 
-            // Search-context adjustments
-            r += !PV;
-            r -= improving;
-            r += cutNode ? 2 : 0;
-            r -= givesCheck;
-            r -= ttPv;
-            r -= inCheck;
+            // Stockfish-style search-context adjustments: PV/TT-PV moves
+            // receive more attention, while cut nodes and TT captures can
+            // tolerate a more aggressive initial reduction.
+            if (ttPv)
+                r -= 1 + (ttValue > alpha) + (hit && tt.depth >= depth);
+            if (PV)
+                r--;
+            if (cutNode)
+                r += 2 - (hit && tt.depth >= depth && ttPv);
+            if (ttMove && pos.is_capture(ttMove))
+                r++;
+            else if (m == ttMove)
+                r = std::max(0, r - 2);
 
-            // History- and evaluation-aware reductions. Keep the base LMR
-            // table conservative; let move history and the static score decide
-            // whether an individual move deserves more or less work.
+            // History is the main move-quality signal. Good quiet history
+            // reduces less; bad history reduces more.
             if (quiet) {
                 r -= histScore / 5500;
                 if (histScore > 7000) r--;
                 else if (histScore < -7000) r++;
             }
 
-            // Similar in spirit to Stockfish's eval-difference adjustment:
-            // moves searched from a position whose static score is already
-            // well below alpha are less likely to improve it. Limit the
-            // adjustment to one ply to avoid over-reducing tactical moves.
+            // Retain Axiom's extra safeguards for checks, improving positions,
+            // unstable evaluations and moves that look tactically forcing.
+            r -= improving;
+            r -= givesCheck;
+            r -= inCheck;
             if (quiet && alpha > -INF / 2)
                 r += std::clamp((alpha - eval) / 80, -1, 1);
-
-            // Protect volatile positions, PV candidates and the TT move.
             if (EvalInstability.load(std::memory_order_relaxed) > 0.55 && quiet)
                 r--;
             if (moveCount == 2 && PV)
                 r--;
-            if (ttMove == m)
-                r--;
 
-            // Never reduce below zero or search a negative child depth.
-            r = std::clamp(r, 0, std::max(0, childDepth - 1));
+            // Allow a small extension when the reduction becomes negative,
+            // as in Stockfish's LMR depth cap. Keep the child depth bounded.
+            r = std::clamp(r, -1, std::max(0, childDepth - 1));
+            int d = std::max(1, std::min(childDepth - r, childDepth + 1));
 
-            int d = childDepth - r;
+            // First try a reduced null-window search.
             v = -search<false>(-alpha - 1, -alpha, d, ply + 1, true);
-            if (v > alpha && d < childDepth) v = -search<false>(-alpha - 1, -alpha, childDepth, ply + 1, !cutNode);
+
+            // Stockfish-style adaptive re-search: a strong fail-high earns
+            // one extra ply; a marginal fail-high can be checked one ply
+            // shallower. This avoids automatically paying full depth.
+            if (v > alpha && d < childDepth) {
+                const bool searchDeeper =
+                    v > best + 35 + 2 * childDepth;
+                const bool searchShallower = v < best + 8;
+                const int reSearchDepth =
+                    childDepth + int(searchDeeper) - int(searchShallower);
+
+                if (reSearchDepth > d)
+                    v = -search<false>(
+                        -alpha - 1, -alpha, reSearchDepth, ply + 1, !cutNode);
+            }
         }
         else if (!PV || moveCount > 1) v = -search<false>(-alpha - 1, -alpha, childDepth, ply + 1, !cutNode);
         else v = alpha + 1;
