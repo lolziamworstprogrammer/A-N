@@ -148,6 +148,15 @@ MovePicker::MovePicker(Thread& t, int p, Move ttMove, bool qsearch) : th(t), pos
         attackers = pos.pieces(them, BISHOP);
         while (attackers) threatenedByMinor |= bishop_att(pop_lsb(attackers), pos.occ());
         threatenedByMinor |= threatenedByPawn;
+        attackers = pos.pieces(them, BISHOP);
+        while (attackers) threatenedByMinor |= bishop_att(pop_lsb(attackers), pos.occ());
+        attackers = pos.pieces(them, QUEEN);
+        while (attackers) {
+            const int sq = pop_lsb(attackers);
+            threatenedByMinor |= bishop_att(sq, pos.occ());
+            threatenedByRook |= rook_att(sq, pos.occ());
+        }
+        threatenedByMinor |= threatenedByPawn;
         attackers = pos.pieces(them, ROOK);
         while (attackers) threatenedByRook |= rook_att(pop_lsb(attackers), pos.occ());
         threatenedByRook |= threatenedByMinor;
