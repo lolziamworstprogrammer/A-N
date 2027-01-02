@@ -63,10 +63,7 @@ struct Thread {
         memset(cont, 0, sizeof cont);
         memset(counter, 0, sizeof counter);
     }
-
-
-    int captureHistory[2][6][64][6] = {};
-    static void upd(int16_t& h, int bonus) { int v = h; v += bonus - v * std::abs(bonus) / 16384; h = (int16_t)v; }
+static void upd(int16_t& h, int bonus) { int v = h; v += bonus - v * std::abs(bonus) / 16384; h = (int16_t)v; }
 
     void check_limits();
     void count_node() {
