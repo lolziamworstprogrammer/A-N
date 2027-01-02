@@ -605,9 +605,15 @@ template <bool PV> Value Thread::search(Value alpha, Value beta, int depth, int 
 #endif
 
     Value eval;
+    Value unadjustedEval = NONE;
     if (inCheck) { eval = ss[ply].eval = NONE; }
     else {
         eval = hit && tt.eval != NONE ? tt.eval : pos.evaluate();
+        // Position::evaluate() includes the current correction-history term.
+        // Keep the uncorrected static evaluation for learning; TT bounds may
+        // replace 'eval' below and must not contaminate correction updates.
+        const int correction = correctionHistory[us][pos.key() & 16383].load(std::memory_order_relaxed) / 64;
+        unadjustedEval = eval - correction;
         ss[ply].eval = eval;
         if (!hit && !excluded) TT.store(tte, key, NONE, eval, 0, B_NONE, ttPv, 0, ply);
         if (hit && ttValue != NONE && ((ttValue > eval && (tt.bound & B_LOWER)) || (ttValue < eval && (tt.bound & B_UPPER)))) eval = ttValue;
@@ -789,28 +795,25 @@ template <bool PV> Value Thread::search(Value alpha, Value beta, int depth, int 
             r -= ttPv;
             r -= inCheck;
 
-            // EXPERIMENT: hyper-aggressive LMR.
-            // Add one ply to late-move reductions, then another for quiet
-            // moves after the first few candidates. Poor-history quiets get
-            // one additional ply; positive history still protects candidates.
-            // The existing fail-high path below verifies reduced moves at
-            // full depth, and PV nodes get a full-window search when needed.
-            r += 1;
-            if (quiet && moveCount >= 6)
-                r += 1;
-            if (quiet && histScore < 0)
-                r += 1;
-
-            // Search-context adjustments
+            // History- and evaluation-aware reductions. Keep the base LMR
+            // table conservative; let move history and the static score decide
+            // whether an individual move deserves more or less work.
             if (quiet) {
                 r -= histScore / 5500;
                 if (histScore > 7000) r--;
                 else if (histScore < -7000) r++;
             }
 
-            // Volatile positions and forcing moves deserve more protection.
+            // Similar in spirit to Stockfish's eval-difference adjustment:
+            // moves searched from a position whose static score is already
+            // well below alpha are less likely to improve it. Limit the
+            // adjustment to one ply to avoid over-reducing tactical moves.
+            if (quiet && alpha > -INF / 2)
+                r += std::clamp((alpha - eval) / 80, -1, 1);
+
+            // Protect volatile positions, PV candidates and the TT move.
             if (EvalInstability.load(std::memory_order_relaxed) > 0.55 && quiet)
-                r -= 1;
+                r--;
             if (moveCount == 2 && PV)
                 r--;
             if (ttMove == m)
@@ -859,8 +862,10 @@ template <bool PV> Value Thread::search(Value alpha, Value beta, int depth, int 
 
     if (!inCheck && !excluded && std::abs(best) < TBWIN_IN_MAX &&
         std::abs(eval) < TBWIN_IN_MAX) {
-        int corrBonus = std::clamp(
-            (best - eval) * depth / 8,
+        // Learn from the search result relative to the uncorrected static
+        // evaluation, not a TT bound or the already-corrected score.
+        int corrBonus = unadjustedEval == NONE ? 0 : std::clamp(
+            (best - unadjustedEval) * depth / 8,
             -256, 256
         );
 
