@@ -88,32 +88,71 @@ struct Position
     bool set_fen(const std::string& fen) {
         clear();
         std::istringstream is(fen);
-        std::string pp, sd, ca, eps;
-        int r50 = 0, fm = 1;
-        if (!(is >> pp >> sd)) return false;
-        is >> ca >> eps >> r50 >> fm;
-        int r = 7, f = 0;
+        std::string pp, sd, ca, eps, halfmove, fullmove, extra;
+        if (!(is >> pp >> sd >> ca >> eps)) return false;
+        if (is >> halfmove) {
+            if (!(is >> fullmove)) return false;
+            auto valid_number = [](const std::string& value, int& out, int minimum) {
+                if (value.empty()) return false;
+                int n = 0;
+                for (unsigned char c : value) {
+                    if (c < '0' || c > '9') return false;
+                    if (n > (INT_MAX - (c - '0')) / 10) return false;
+                    n = n * 10 + (c - '0');
+                }
+                if (n < minimum) return false;
+                out = n;
+                return true;
+            };
+            int ignored = 0;
+            if (!valid_number(halfmove, ignored, 0) ||
+                !valid_number(fullmove, ignored, 1)) return false;
+        }
+        if (is >> extra || (sd != "w" && sd != "b")) return false;
+        int rank = 7, file = 0, ranks = 1;
         for (char c : pp) {
-            if (c == '/') { r--; f = 0; }
-            else if (isdigit((unsigned char)c)) f += c - '0';
-            else {
+            if (c == '/') {
+                if (file != 8 || rank == 0) return false;
+                --rank; file = 0; ++ranks;
+            } else if (c >= '1' && c <= '8') {
+                file += c - '0';
+                if (file > 8) return false;
+            } else {
                 const char* ps = "pnbrqk";
-                const char* p = strchr(ps, tolower(c));
-                if (!p || r < 0 || f > 7) return false;
-                put(make_piece(isupper((unsigned char)c) ? WHITE : BLACK, (int)(p - ps) + 1), r * 8 + f);
-                f++;
+                const char* piece = strchr(ps, tolower((unsigned char)c));
+                if (!piece || file >= 8 || rank < 0) return false;
+                put(make_piece(isupper((unsigned char)c) ? WHITE : BLACK,
+                    (int)(piece - ps) + 1), rank * 8 + file);
+                ++file;
             }
         }
-        if (!pieces(WHITE, KING) || !pieces(BLACK, KING)) return false;
+        if (ranks != 8 || rank != 0 || file != 8) return false;
+        if (popcount(pieces(WHITE, KING)) != 1 ||
+            popcount(pieces(BLACK, KING)) != 1) return false;
+        if (byType[PAWN] & (0xFFULL | (0xFFULL << 56))) return false;
         side = sd == "b" ? BLACK : WHITE;
         StateInfo& s = st[0];
         s.castling = 0;
-        for (char c : ca) { if (c == 'K') s.castling |= 1; else if (c == 'Q') s.castling |= 2; else if (c == 'k') s.castling |= 4; else if (c == 'q') s.castling |= 8; }
+        if (ca != "-") {
+            for (char c : ca) {
+                int bit = c == 'K' ? 1 : c == 'Q' ? 2 : c == 'k' ? 4 : c == 'q' ? 8 : 0;
+                if (!bit || (s.castling & bit)) return false;
+                s.castling |= bit;
+            }
+        }
         s.ep = -1;
-        if (eps.size() == 2 && eps[0] >= 'a' && eps[0] <= 'h') {
+        if (eps != "-") {
+            if (eps.size() != 2 || eps[0] < 'a' || eps[0] > 'h' ||
+                eps[1] < '1' || eps[1] > '8') return false;
+            if (eps[1] != (side == WHITE ? '6' : '3')) return false;
             int e = (eps[1] - '1') * 8 + (eps[0] - 'a');
+            int capturedPawn = e + (side == WHITE ? -8 : 8);
+            if (board[e] || capturedPawn < 0 || capturedPawn >= 64 ||
+                board[capturedPawn] != make_piece(side ^ 1, PAWN)) return false;
             if (PawnAtt[side ^ 1][e] & pieces(side, PAWN)) s.ep = e;
         }
+        int r50 = 0;
+        if (!halfmove.empty()) for (char c : halfmove) r50 = r50 * 10 + (c - '0');
         s.rule50 = r50; s.captured = 0; s.move = 0;
         s.key = (side == BLACK ? ZSide : 0) ^ ZCast[s.castling] ^ (s.ep >= 0 ? ZEp[s.ep & 7] : 0);
         for (int q = 0; q < 64; q++) if (board[q]) s.key ^= ZPsq[board[q]][q];
@@ -122,7 +161,6 @@ struct Position
         refresh(s, 0); refresh(s, 1);
         return true;
     }
-
     void copy_from(const Position& o) {
         memcpy(board, o.board, sizeof board); memcpy(byType, o.byType, sizeof byType); memcpy(byColor, o.byColor, sizeof byColor);
         side = o.side;
@@ -323,7 +361,9 @@ struct Position
     }
 
     bool see_ge(Move m, int threshold) const {
-        if (mtype(m) != NORMAL) return 0 >= threshold;
+        // Promotions and en-passant have non-standard material deltas. Keep them
+        // out of SEE-based pruning until their exchange sequence is modelled.
+        if (mtype(m) != NORMAL) return true;
         int f = mfrom(m), t = mto(m);
         int swap = PieceValue[ptype(board[t])] - threshold;
         if (swap < 0) return false;
