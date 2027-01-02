@@ -754,6 +754,7 @@ template <bool PV> Value Thread::search(Value alpha, Value beta, int depth, int 
         moveCount++;
         int f = mfrom(m), t = mto(m), pc = pos.board[f];
         bool capture = pos.board[t] || mtype(m) == EP, promo = mtype(m) == PROMO;
+        const bool ttCapture = ttMove && pos.is_capture(ttMove);
         bool quiet = !capture && !promo;
         bool givesCheck = pos.gives_check(m);
         int newDepth = depth - 1;
@@ -854,7 +855,7 @@ template <bool PV> Value Thread::search(Value alpha, Value beta, int depth, int 
                 r--;
             if (cutNode)
                 r += 2 - (hit && tt.depth >= depth && ttPv);
-            if (ttMove && pos.is_capture(ttMove))
+            if (ttCapture)
                 r++;
             else if (m == ttMove)
                 r = std::max(0, r - 2);
