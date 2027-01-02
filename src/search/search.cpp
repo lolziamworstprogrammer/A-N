@@ -108,6 +108,10 @@ struct MovePicker {
     bool useCont3 = false;
     bool useCont4 = false;
     bool useCont6 = false;
+    // Threat maps used to prioritize quiet moves that save attacked pieces
+    // and discourage moves that place valuable pieces en prise.
+    U64 threatenedByPawn = 0, threatenedByMinor = 0, threatenedByRook = 0;
+    U64 threatenedPieces = 0;
 
     MovePicker(Thread& t, int p, Move ttMove, bool qsearch);
     int quiet_score(Move m) const;
@@ -135,6 +139,22 @@ struct MovePicker {
 
 MovePicker::MovePicker(Thread& t, int p, Move ttMove, bool qsearch) : th(t), pos(t.pos), ply(p), qs(qsearch) {
     inCheck = pos.in_check();
+    if (!qs && !inCheck) {
+        const int us = pos.side, them = us ^ 1;
+        U64 attackers = pos.pieces(them, PAWN);
+        while (attackers) threatenedByPawn |= PawnAtt[them][pop_lsb(attackers)];
+        attackers = pos.pieces(them, KNIGHT);
+        while (attackers) threatenedByMinor |= KnightAtt[pop_lsb(attackers)];
+        attackers = pos.pieces(them, BISHOP);
+        while (attackers) threatenedByMinor |= bishop_att(pop_lsb(attackers), pos.occ());
+        threatenedByMinor |= threatenedByPawn;
+        attackers = pos.pieces(them, ROOK);
+        while (attackers) threatenedByRook |= rook_att(pop_lsb(attackers), pos.occ());
+        threatenedByRook |= threatenedByMinor;
+        threatenedPieces = (pos.pieces(us, QUEEN) & threatenedByRook)
+            | (pos.pieces(us, ROOK) & threatenedByMinor)
+            | ((pos.pieces(us, KNIGHT) | pos.pieces(us, BISHOP)) & threatenedByPawn);
+    }
     if (ttMove && pos.pseudo_legal(ttMove) && (!qs || inCheck || (mtype(ttMove) == PROMO ? mpromo(ttMove) == QUEEN : pos.is_capture(ttMove)))) tt = ttMove;
     stage = TT;
     if (!qs && ply >= 1 && th.ss[ply - 1].cur && th.ss[ply - 1].cur != NULLMV) {
@@ -212,6 +232,11 @@ int MovePicker::quiet_score(Move m) const {
     int f = mfrom(m);
     int t = mto(m);
     int pc = pos.board[f];
+    const int pt = ptype(pc);
+
+    // Promotions are forcing moves, not low-priority ordinary quiets.
+    if (mtype(m) == PROMO)
+        return 50000 + PieceValue[mpromo(m)] * 16;
 
     int s = th.hist[pos.side][f][t];
 
@@ -233,9 +258,20 @@ int MovePicker::quiet_score(Move m) const {
     if (ply < 4)
         s += th.lowPlyHist[ply][pos.side][f][t];
 
-    if (mtype(m) == PROMO)
-        s -= 20000;
-
+    // Stockfish-style threat awareness: reward moving a valuable attacked
+    // piece to safety, and penalize quiet moves that newly expose a piece.
+    if (threatenedPieces & bb(f)) {
+        s += pt == QUEEN && !(threatenedByRook & bb(t)) ? 50000
+           : pt == ROOK && !(threatenedByMinor & bb(t)) ? 25000
+           : !(threatenedByPawn & bb(t)) ? 15000 : 0;
+    } else if (pt == QUEEN) {
+        s -= (threatenedByRook & bb(t) ? 50000 : 0)
+           + (threatenedByMinor & bb(t) ? 10000 : 0);
+    } else if (pt == ROOK) {
+        s -= threatenedByMinor & bb(t) ? 25000 : 0;
+    } else if (pt != PAWN) {
+        s -= threatenedByPawn & bb(t) ? 15000 : 0;
+    }
     return s;
 }
 static bool has_legal_move(const Position& pos) {
@@ -329,10 +365,24 @@ Move MovePicker::next(bool skipQuiets) {
         // -> SEE-losing captures. Keep every legal evasion available.
         while (cur < end) { Move m = pick(); if (m != tt) return m; }
         stage = DONE; break;
-    case QC_INIT:
-        end = pos.gen(ml, GEN_CAPS); cur = 0;
-        for (int i = 0; i < end; i++) sc[i] = capture_score(ml[i]);
-        stage = QCAP; break;
+    case QC_INIT: {
+        // Quiescence must include quiet promotions as well as captures and
+        // capture-promotions; otherwise a free promotion can be invisible.
+        const int generated = pos.gen(ml, GEN_ALL);
+        end = 0;
+        for (int i = 0; i < generated; ++i) {
+            const Move m = ml[i];
+            if (!pos.is_capture(m) && mtype(m) != PROMO) continue;
+            ml[end] = m;
+            sc[end] = pos.is_capture(m)
+                ? capture_score(m)
+                : 50000 + PieceValue[mpromo(m)] * 16;
+            ++end;
+        }
+        cur = 0;
+        stage = QCAP;
+        break;
+    }
     case QCAP:
         while (cur < end) { Move m = pick(); if (m != tt) return m; }
         stage = DONE; break;
@@ -706,7 +756,9 @@ template <bool PV> Value Thread::search(Value alpha, Value beta, int depth, int 
         // Never prune legal evasions: a quiet or losing-looking move may be the only way out of check.
         if (!root && !inCheck && best > -TBWIN_IN_MAX && pos.has_nonpawn(us)) {
             const int lmrDepth = std::max(newDepth - r0, 0);
-            if (!capture && !givesCheck) {
+            if (!capture && !givesCheck && !promo) {
+                // Promotions are forcing moves; never treat them as ordinary
+                // quiets for LMP, history, futility, or quiet SEE pruning.
                 // Coordinate quiet-move pruning: history is the shared signal.
                 // Good history protects a move from LMP and relaxes its other
                 // pruning thresholds; poor history modestly tightens them.
