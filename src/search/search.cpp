@@ -1032,7 +1032,8 @@ void setup_time(int us) {
         i64 avail = std::max<i64>(1, LIM.time[us] - OptOverhead);
         OptimumTime = std::min<i64>(avail * 8 / 10,
             avail / mtg + LIM.inc[us] * 3 / 4);
-        if (OptPonder) OptimumTime += OptimumTime / 4;
+        // The Ponder option only permits pondering; grant extra time only during an actual ponder search.
+        if (OptPonder && Pondering) OptimumTime += OptimumTime / 4;
         MaximumTime = std::min<i64>(avail * 8 / 10, OptimumTime * 2);
         OptimumTime = std::max<i64>(1, std::min(OptimumTime, MaximumTime));
     }
